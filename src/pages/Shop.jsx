@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { genererCommande } from '../lib/generateOrder'
 import { suivre } from '../lib/suivi'
@@ -14,6 +14,8 @@ import { suivre } from '../lib/suivi'
 export default function Shop() {
   const [produits, setProduits] = useState([])
   const [message, setMessage] = useState('')
+  const [enCours, setEnCours] = useState(false)
+  const verrou = useRef(false) // bloque immédiatement, même avant le rendu
 
   useEffect(() => {
     if (!supabase) return
@@ -25,15 +27,29 @@ export default function Shop() {
   }, [])
 
   async function commanderMaintenant() {
+    // Anti double-clic : une seule commande à la fois
+    if (verrou.current) return
+    if (!navigator.onLine) {
+      setMessage('❌ Pas de connexion Internet : réessaie une fois reconnecté.')
+      return
+    }
+    verrou.current = true
+    setEnCours(true)
     setMessage('⏳ Commande en cours...')
     suivre('clic', 'Bouton « Passer une commande »')
-    const cmd = await genererCommande('manuel')
-    if (cmd) {
+    // Au-delà de 10 s sans réponse, on abandonne au lieu de rester bloqué
+    const delai = new Promise((r) => setTimeout(() => r('delai'), 10000))
+    const cmd = await Promise.race([genererCommande('manuel').catch(() => null), delai])
+    if (cmd && cmd !== 'delai') {
       suivre('commande', `Commande #${cmd.id} — ${cmd.total} €`)
       setMessage(`✅ Commande #${cmd.id} de ${cmd.total} € enregistrée ! Va voir le dashboard.`)
+    } else if (cmd === 'delai') {
+      setMessage('❌ Le serveur ne répond pas : réessaie dans un instant.')
     } else {
-      setMessage('❌ Erreur : vérifie ta configuration Supabase.')
+      setMessage('❌ La commande n’a pas pu être enregistrée : réessaie dans un instant.')
     }
+    verrou.current = false
+    setEnCours(false)
   }
 
   return (
@@ -47,13 +63,14 @@ export default function Shop() {
 
       <button
         onClick={commanderMaintenant}
+        disabled={enCours}
         style={{
           fontSize: 18, padding: '16px 24px', margin: '16px 0',
-          background: '#2563eb', color: 'white', border: 'none',
-          borderRadius: 12, cursor: 'pointer', fontWeight: 'bold',
+          background: enCours ? '#93c5fd' : '#2563eb', color: 'white', border: 'none',
+          borderRadius: 12, cursor: enCours ? 'wait' : 'pointer', fontWeight: 'bold',
         }}
       >
-        🛒 Passer une commande maintenant
+        {enCours ? '⏳ Commande en cours…' : '🛒 Passer une commande maintenant'}
       </button>
 
       {message && <p style={{ fontWeight: 'bold' }}>{message}</p>}

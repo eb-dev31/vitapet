@@ -14,12 +14,27 @@ import { suivre } from './lib/suivi'
 //   - /vercel     -> les coulisses Vercel (déploiements, logs)
 //   - tout le reste -> la boutique
 // =============================================================
+// On accepte /Dashboard, /dashboard/ ... mais pas /n-importe-quoi
+const chemin = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/'
+const PAGES = ['/', '/dashboard', '/vercel']
+
 export default function App() {
   // Chaque page ouverte = un événement "visite" (visible en direct sur /dashboard)
   useEffect(() => { suivre('visite') }, [])
 
+  // Adresse inconnue : une vraie page "introuvable" au lieu de la boutique
+  if (!PAGES.includes(chemin)) {
+    return (
+      <div style={{ maxWidth: 600, margin: '80px auto', padding: 24, fontFamily: 'system-ui' }}>
+        <h1>🐾 Page introuvable</h1>
+        <p>Cette adresse n'existe pas sur VitaPet.</p>
+        <p><a href="/">← Retour à la boutique</a> · <a href="/dashboard">Dashboard</a></p>
+      </div>
+    )
+  }
+
   // La page /vercel n'a pas besoin de Supabase : on l'affiche avant le garde-fou
-  if (window.location.pathname.startsWith('/vercel')) {
+  if (chemin === '/vercel') {
     return (
       <>
         <Vercel />
@@ -45,7 +60,7 @@ VITE_SUPABASE_PUBLISHABLE_KEY=...</pre>
     )
   }
 
-  const estDashboard = window.location.pathname.startsWith('/dashboard')
+  const estDashboard = chemin === '/dashboard'
   return (
     <>
       {estDashboard ? <Dashboard /> : <Shop />}

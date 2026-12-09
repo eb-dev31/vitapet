@@ -19,6 +19,7 @@ export default function Dashboard() {
   useGenerateurAuto(4, 500)
 
   const [commandes, setCommandes] = useState([])
+  const [totalCommandes, setTotalCommandes] = useState(null) // vrai total en base
   const [latenceMs, setLatenceMs] = useState(null)
   const [realtimeOk, setRealtimeOk] = useState(false)
   const [evenements, setEvenements] = useState(null) // null = table pas encore créée
@@ -35,6 +36,12 @@ export default function Dashboard() {
     const t1 = performance.now()
     setLatenceMs(Math.round(t1 - t0)) // VRAIE latence de la requête
     setCommandes(data || [])
+
+    // Le vrai nombre total de commandes (la liste ci-dessus s'arrête à 500)
+    const { count } = await supabase
+      .from('orders')
+      .select('*', { count: 'exact', head: true })
+    setTotalCommandes(count ?? null)
 
     // Journal des événements (visites, clics, commandes, erreurs)
     const { data: evts, error } = await supabase
@@ -55,7 +62,8 @@ export default function Dashboard() {
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'orders' },
         (payload) => {
-          setCommandes((prev) => [payload.new, ...prev])
+          setCommandes((prev) => [payload.new, ...prev].slice(0, 500))
+          setTotalCommandes((n) => (n == null ? n : n + 1))
         })
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'evenements' },
@@ -73,15 +81,23 @@ export default function Dashboard() {
   const ca = commandes.reduce((s, c) => s + Number(c.total), 0)
   const nbManuel = commandes.filter((c) => c.source === 'manuel').length
 
-  // Commandes par tranche de temps (les 20 dernières minutes)
+  // Commandes par minute, sur les 20 dernières minutes avec de l'activité.
+  // La clé contient la DATE + l'heure : sinon 14:05 d'hier et 14:05
+  // d'aujourd'hui seraient additionnées dans le même point.
   const parMinute = {}
   commandes.forEach((c) => {
-    const m = new Date(c.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
-    parMinute[m] = (parMinute[m] || 0) + 1
+    const d = new Date(c.created_at)
+    const cle = Math.floor(d.getTime() / 60000)
+    parMinute[cle] = (parMinute[cle] || 0) + 1
   })
   const courbe = Object.entries(parMinute)
-    .map(([minute, nb]) => ({ minute, nb }))
-    .slice(0, 20).reverse()
+    .sort(([a], [b]) => Number(b) - Number(a))
+    .slice(0, 20)
+    .reverse()
+    .map(([cle, nb]) => ({
+      minute: new Date(Number(cle) * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }),
+      nb,
+    }))
 
   const Carte = ({ titre, valeur, sous }) => (
     <div style={{ border: '1px solid #e5e7eb', borderRadius: 12, padding: 16, flex: 1 }}>
@@ -103,8 +119,8 @@ export default function Dashboard() {
       {/* ---------- NIVEAU 1 : MÉTIER ---------- */}
       <Section>1️⃣ Niveau métier (données réelles)</Section>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-        <Carte titre="Chiffre d'affaires" valeur={`${ca.toFixed(2)} €`} sous="cumul affiché" />
-        <Carte titre="Commandes" valeur={commandes.length} />
+        <Carte titre="Chiffre d'affaires" valeur={`${ca.toFixed(2)} €`} sous={`sur les ${commandes.length} dernières commandes`} />
+        <Carte titre="Commandes" valeur={totalCommandes ?? commandes.length} sous="total en base" />
         <Carte titre="dont manuelles 🛒" valeur={nbManuel} sous="tes clics" />
       </div>
       <div style={{ height: 240, marginTop: 16 }}>
