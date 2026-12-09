@@ -36,6 +36,8 @@ async function lireFlux(rep) {
         try { lignes.push(JSON.parse(m)) } catch { /* ligne incomplète : on ignore */ }
       }
     }
+  } catch {
+    // Flux coupé (délai dépassé) : on garde ce qu'on a déjà reçu
   } finally {
     lecteur.cancel().catch(() => {})
   }
@@ -77,13 +79,24 @@ export async function GET() {
       resultat.deployments[0]
     if (!cible) return Response.json({ logs: [] })
 
-    // 2) On écoute le flux de logs de ce déploiement
+    // 2) On écoute le flux de logs de ce déploiement.
+    // L'API Vercel peut garder la connexion ouverte sans rien envoyer :
+    // on coupe tout au bout de ECOUTE_MS + 2 s pour toujours répondre à la page.
     const params = new URLSearchParams()
     if (resultat.teamId) params.set('teamId', resultat.teamId)
-    const rep = await fetch(
-      `${API}/v1/projects/${projectId}/deployments/${cible.uid}/runtime-logs?${params}`,
-      { headers: { Authorization: `Bearer ${token}` } },
-    )
+    const coupure = new AbortController()
+    const minuteur = setTimeout(() => coupure.abort(), ECOUTE_MS + 2000)
+    let rep
+    try {
+      rep = await fetch(
+        `${API}/v1/projects/${projectId}/deployments/${cible.uid}/runtime-logs?${params}`,
+        { headers: { Authorization: `Bearer ${token}` }, signal: coupure.signal },
+      )
+    } catch (e) {
+      clearTimeout(minuteur)
+      if (e.name === 'AbortError') return Response.json({ deploiement: cible.url, logs: [] })
+      throw e
+    }
     if (!rep.ok) {
       return Response.json(
         { erreur: `L'API Vercel a refusé les logs (code ${rep.status}).` },
@@ -91,6 +104,8 @@ export async function GET() {
       )
     }
     const logs = (await lireFlux(rep)).map(simplifier)
+    console.log(`[logs] ${logs.length} ligne(s) reçue(s) du flux Vercel`)
+    clearTimeout(minuteur)
     logs.sort((a, b) => (b.quand || 0) - (a.quand || 0))
     return Response.json({ deploiement: cible.url, logs: logs.slice(0, 50) })
   } catch (e) {
